@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111411"><title>PocketControl — Kontrol Paneli</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/controls.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="#home" aria-label="PocketControl"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span>pocket<span class="brand-light">control</span></span></a>
+      <div class="rail-caption">ÇALIŞMA ALANI</div>
+      <a class="nav-item active" href="#home"><span class="nav-icon">◫</span> Bağlantılar</a>
+      <a class="nav-item" href="#obs"><span class="nav-icon">◉</span> OBS Studio <span class="nav-dot" id="obsNavDot"></span></a>
+      <a class="nav-item" href="#spotify"><span class="nav-icon">♫</span> Spotify <span class="nav-dot" id="spotifyNavDot"></span></a>
+      <div class="rail-bottom"><div class="profile"><div class="avatar">P</div><div><strong>Yerel cihaz</strong><small>Bu bilgisayar</small></div><span class="online-dot"></span></div><div class="rail-version">POCKETCONTROL <span>0.7.0</span></div></div>
+    </aside>
+    <main id="home">
+      <header class="topbar"><div class="breadcrumb">Çalışma alanı <span>/</span> <strong id="pageTitle">Kontrol paneli</strong></div><div class="top-right"><span class="local-badge"><i></i> YEREL BAĞLANTI</span><button class="icon-button" id="settingsOpen" aria-label="Ayarları aç">⚙</button></div></header>
+      <nav class="mobile-nav" aria-label="Sayfalar"><a href="#home" data-page-link="home" class="active">Bağlantılar</a><a href="#obs" data-page-link="obs">OBS</a><a href="#spotify" data-page-link="spotify">Spotify</a></nav>
+      <div class="content">
+        <section class="welcome"><div><div class="eyebrow"><span class="eyebrow-line"></span> HER ŞEY ELİNİN ALTINDA</div><h1>Merhaba<span class="accent">.</span><br><span class="muted-title">Kontrol sende.</span></h1><p>Uygulamalarını tek bir yerden yönet. Bir bağlantı seç, gerisini PocketControl halletsin.</p></div><div class="date-card"><span class="date-icon">◷</span><div><small>OTURUM DURUMU</small><strong><i class="online-dot"></i> Hazır</strong></div><span class="date-divider"></span><div><small>BAĞLI UYGULAMA</small><strong id="connectedCount">0 / 2</strong></div></div></section>
+        <div class="section-heading"><div><span class="section-kicker">BAĞLANTILAR</span><h2>Uygulamalar</h2></div><span class="section-hint">Kontrol etmek için bağlan</span></div>
+        <section class="apps-grid">
+          <article class="app-card obs-card" id="obs">
+            <div class="card-top"><div class="app-icon obs-icon"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 4.5a8.8 8.8 0 0 0-8.55 6.7A8.8 8.8 0 0 0 4.5 20a8.8 8.8 0 0 0 6.95 8.58A8.8 8.8 0 1 0 28.55 20a8.8 8.8 0 0 0-8.55-15.5Zm0 4.2a4.6 4.6 0 1 1 0 9.2 4.6 4.6 0 0 1 0-9.2ZM8.7 20a4.6 4.6 0 1 1 9.2 0 4.6 4.6 0 0 1-9.2 0Zm11.3 15.3a4.6 4.6 0 1 1 0-9.2 4.6 4.6 0 0 1 0 9.2Zm11.3-10.7a4.6 4.6 0 1 1-9.2 0 4.6 4.6 0 0 1 9.2 0Z" fill="currentColor"/></svg></div><span class="status-pill" id="obsStatus"><i></i> Bağlı değil</span></div>
+            <div class="app-title-row"><div><span class="app-type">YAYIN & KAYIT</span><h3>OBS Studio</h3></div><span class="card-number">01</span></div>
+            <p class="card-desc">Sahneleri değiştir, yayını ve kaydı kontrol et.</p>
+            <div class="connection-line"><span class="connection-led" id="obsLed"></span><span id="obsHint">WebSocket bağlantısı bekleniyor</span><button class="text-button" id="obsSettings">Ayarlar <span>↗</span></button></div>
+            <button class="connect-button" id="obsConnect"><span>OBS’e bağlan</span><span class="button-arrow">↗</span></button>
+            <div class="controls obs-controls" id="obsControls">
+              <div class="control-label"><span>HIZLI KONTROLLER</span><span class="control-rule"></span></div>
+              <div class="action-row"><button class="action-button stream-button" id="streamToggle" disabled><span class="action-symbol">◉</span><span><small>YAYIN</small><strong>Başlat</strong></span></button><button class="action-button record-button" id="recordToggle" disabled><span class="record-shape"></span><span><small>KAYIT</small><strong>Başlat</strong></span></button></div>
+              <div class="control-label scene-label"><span>SAHNELER</span><span class="control-rule"></span><span class="scene-count" id="sceneCount">0</span></div>
+              <div class="scene-list" id="sceneList"><span class="empty-scenes">Bağlanınca sahnelerin burada görünür.</span></div>
+              <div class="control-label scene-label"><span>KAYNAKLAR</span><span class="control-rule"></span><span class="scene-count" id="sourceCount">0</span><button type="button" class="source-arrange" id="sourceArrange" disabled>Sırayı düzenle</button></div>
+              <div class="source-list" id="sourceList"><span class="empty-scenes">Bir sahne seçip bağlanın.</span></div>
+              <div class="control-label scene-label mixer-heading"><span>SES MİKSERİ</span><span class="control-rule"></span><span class="scene-count" id="audioCount">0</span></div>
+              <div class="audio-list" id="audioList"><span class="empty-scenes">Bağlanınca ses kaynakların burada görünür.</span></div>
+            </div>
+          </article>
+          <article class="app-card spotify-card" id="spotify">
+            <div class="card-top"><div class="app-icon spotify-icon"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="currentColor"/><path d="M10.1 15.1c6.6-2 14.8-1.3 20 1.9.7.4.9 1.3.5 2s-1.3.9-2 .5c-4.5-2.7-11.8-3.3-17.6-1.6-.8.2-1.6-.2-1.8-1-.2-.8.2-1.6 1-1.8Zm.2 5.4c5.6-1.7 12.7-1.2 17.1 1.5.6.4.8 1.1.4 1.8-.4.6-1.1.8-1.8.4-3.8-2.3-10.1-2.8-15.1-1.3-.7.2-1.4-.2-1.6-.9-.2-.7.2-1.3.9-1.5Zm1 5.1c4.7-1.4 9.8-1 13.6 1.1.5.3.7.9.4 1.4-.3.5-.9.7-1.4.4-3.2-1.8-7.7-2.2-11.8-.9-.6.2-1.2-.1-1.4-.7-.2-.5.1-1.1.6-1.3Z" fill="#101411"/></svg></div><span class="status-pill" id="spotifyStatus"><i></i> Bağlı değil</span></div>
+            <div class="app-title-row"><div><span class="app-type">MÜZİK & SES</span><h3>Spotify</h3></div><span class="card-number">02</span></div>
+            <p class="card-desc">Çalmayı yönet, parçaları atla, sesi ayarla.</p>
+            <div class="connection-line"><span class="connection-led" id="spotifyLed"></span><span id="spotifyHint">Spotify hesabı bağlanmayı bekliyor</span><button class="text-button" id="spotifySettings">Ayarlar <span>↗</span></button></div>
+            <button class="connect-button spotify-connect" id="spotifyConnect"><span>Spotify’a bağlan</span><span class="button-arrow">↗</span></button>
+            <div class="controls spotify-controls" id="spotifyControls">
+              <div class="now-playing"><div class="album-art" id="albumArt"><span>♫</span></div><div class="track-info"><small>ŞİMDİ ÇALIYOR</small><strong id="trackName">Bir cihazda müzik başlat</strong><span id="artistName">Spotify Connect cihazını seç</span></div><span class="playing-bars" id="playingBars"><i></i><i></i><i></i><i></i></span></div>
+              <div class="playback"><button class="playback-button" id="previousTrack" aria-label="Önceki parça">|◀</button><button class="play-button" id="playToggle" aria-label="Oynat / duraklat"><span id="playSymbol">▶</span></button><button class="playback-button" id="nextTrack" aria-label="Sonraki parça">▶|</button><button class="shuffle-button" id="shuffleToggle" aria-label="Karışık çal">⤨</button></div>
+              <div class="volume-row"><span>◖</span><input id="volumeSlider" type="range" min="0" max="100" value="50"><span id="volumeValue">—</span></div>
+              <div class="queue-heading"><span>SONRAKİ ŞARKILAR</span><button type="button" id="refreshQueue">Yenile</button></div>
+              <div class="queue-list" id="queueList"><span class="queue-empty">Bağlanınca sıradaki parçalar burada görünür.</span></div>
+              <p class="spotify-note" id="spotifyNote">Spotify Premium ve aktif bir Spotify Connect cihazı gerekir.</p>
+            </div>
+          </article>
+        </section>
+        <footer><span>POCKETCONTROL <span class="footer-sep">/</span> YEREL KONTROL PANELİ</span><span>Gizlilik öncelikli · Veriler bu cihazda kalır</span></footer>
+      </div>
+    </main>
+  </div>
+  <dialog id="settingsDialog"><form method="dialog"><button class="dialog-close" aria-label="Kapat">×</button><span class="section-kicker">BAĞLANTI AYARLARI</span><h2 id="dialogTitle">OBS Studio</h2><p id="dialogDescription">OBS WebSocket bağlantı ayrıntılarını girin.</p><label id="obsFields">WebSocket adresi<input id="obsUrl" value="ws://127.0.0.1:4455" autocomplete="url"><span class="field-note">OBS Studio → Araçlar → WebSocket Sunucu Ayarları</span><span class="field-spacer"></span>Sunucu parolası<input id="obsPassword" type="password" placeholder="Parola (isteğe bağlı)" autocomplete="current-password"><span class="field-note">Parolanız bu tarayıcıda saklanır.</span></label><div id="spotifyFields" hidden><p>Spotify hesabınızı güvenli şekilde bağlamak için önce Spotify Developer uygulaması gerekir.</p><ol><li><a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Developer Dashboard</a>’da bir uygulama oluşturun.</li><li>Redirect URI olarak <code>http://127.0.0.1:4173/auth/callback</code> ekleyin.</li><li>Client ID’yi proje klasöründeki <code>.env</code> dosyasına yazın.</li></ol></div><div class="dialog-actions"><button class="secondary-button" value="cancel">Kapat</button><button class="primary-button" id="saveSettings" value="default">Kaydet</button></div></form></dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>

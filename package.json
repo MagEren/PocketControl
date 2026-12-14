@@ -1,0 +1,46 @@
+{
+  "name": "pocketcontrol",
+  "version": "0.7.0",
+  "description": "OBS Studio ve Spotify için yerel kontrol uygulaması",
+  "author": "PocketControl",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "desktop": "electron .",
+    "desktop:dist": "node scripts/prepare-desktop.js && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.pocketcontrol.desktop",
+    "productName": "PocketControl",
+    "directories": { "output": "dist" },
+    "files": [
+      "electron/**/*",
+      "public/**/*",
+      "server.js",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "desktop-resources/spotify-client-id.txt", "to": "spotify-client-id.txt" },
+      { "from": "desktop-resources/mobile-update.json", "to": "mobile-update.json" },
+      { "from": "desktop-resources/PocketControl-mobile.apk", "to": "PocketControl-mobile.apk" }
+    ],
+    "win": {
+      "target": ["nsis"],
+      "artifactName": "PocketControl-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "engines": { "node": ">=20" }
+}
