@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id);
 const dialog = $('settingsDialog');
-const obs = { socket: null, requests: new Map(), scenes: [], activeScene: '', sources: [], audioInputs: [], meterElements: new Map(), pendingAudio: new Set(), stream: false, record: false, busy: false, sourceArrange: false };
+const obs = { connected: false, scenes: [], activeScene: '', sources: [], audioInputs: [], meterElements: new Map(), pendingAudio: new Set(), stream: false, record: false, busy: false, sourceArrange: false };
 let spotify = { connected: false, playing: false, shuffle: false, poll: null };
+const isPcClient = ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
 
 // Web Crypto is unavailable on some mobile browsers when the panel is opened
 // over plain HTTP on a LAN IP. OBS still needs SHA-256 for its auth handshake.
@@ -66,18 +67,20 @@ function setStatus(name, connected, hint) {
   $(`${name}Hint`).textContent = hint;
   $(`${name}NavDot`).classList.toggle('live', connected);
   if (name === 'obs') {
-    $('obsConnect').querySelector('span').textContent = connected ? 'Bağlantıyı kes' : 'OBS’e bağlan';
+    $('obsConnect').querySelector('span').textContent = !isPcClient ? (connected ? 'PC’de OBS bağlı' : 'PC’de bağlanmayı bekliyor') : (connected ? 'Bağlantıyı kes' : 'OBS’e bağlan');
     $('obsConnect').classList.toggle('disconnect-button', connected);
+    $('obsConnect').disabled = !isPcClient;
     $('streamToggle').disabled = !connected; $('recordToggle').disabled = !connected;
     document.querySelectorAll('.scene-chip').forEach(button => button.disabled = !connected);
   } else {
-    $('spotifyConnect').querySelector('span').textContent = connected ? 'Spotify’ı yenile' : 'Spotify’a bağlan';
+    $('spotifyConnect').querySelector('span').textContent = !isPcClient ? (connected ? 'PC’de Spotify bağlı' : 'PC’de bağlanmayı bekliyor') : (connected ? 'Spotify’ı yenile' : 'Spotify’a bağlan');
+    $('spotifyConnect').disabled = !isPcClient;
     $('playToggle').disabled = !connected; $('previousTrack').disabled = !connected; $('nextTrack').disabled = !connected; $('volumeSlider').disabled = !connected;
   }
-  $('connectedCount').textContent = `${Number(obs.socket?.readyState === WebSocket.OPEN)} / 2`;
-  $('connectedCount').textContent = `${Number(obs.socket?.readyState === WebSocket.OPEN) + Number(spotify.connected)} / 2`;
+  $('connectedCount').textContent = `${Number(obs.connected) + Number(spotify.connected)} / 2`;
 }
 function showSettings(which) {
+  if (!isPcClient) { toast('Bağlantı ayarlarını PocketControl PC uygulamasından yönet.'); return; }
   $('obsFields').hidden = which !== 'obs'; $('spotifyFields').hidden = which !== 'spotify';
   $('saveSettings').hidden = which !== 'obs';
   $('dialogTitle').textContent = which === 'obs' ? 'OBS Studio' : 'Spotify';
@@ -86,19 +89,16 @@ function showSettings(which) {
 }
 
 async function obsRequest(requestType, requestData = {}) {
-  const socket = obs.socket;
-  if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error('OBS bağlantısı açık değil.');
-  const id = requestId();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { obs.requests.delete(id); reject(new Error('OBS yanıt vermedi.')); }, 7000);
-    obs.requests.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ op: 6, d: { requestType, requestId: id, requestData } }));
-  });
+  if (!obs.connected) throw new Error('OBS bilgisayara bağlı değil.');
+  const response = await fetch('/api/obs/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestType, requestData }) });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `OBS isteği başarısız (${response.status})`);
+  return result;
 }
 function paintScenes() {
   $('sceneCount').textContent = obs.scenes.length;
   const list = $('sceneList'); list.replaceChildren();
-  if (!obs.scenes.length) { const empty = document.createElement('span'); empty.className = 'empty-scenes'; empty.textContent = obs.socket ? 'OBS’te henüz sahne bulunamadı.' : 'Bağlanınca sahnelerin burada görünür.'; list.append(empty); return; }
+  if (!obs.scenes.length) { const empty = document.createElement('span'); empty.className = 'empty-scenes'; empty.textContent = obs.connected ? 'OBS’te henüz sahne bulunamadı.' : 'Bağlanınca sahnelerin burada görünür.'; list.append(empty); return; }
   for (const scene of obs.scenes) {
     const button = document.createElement('button'); button.className = `scene-chip${scene.sceneName === obs.activeScene ? ' selected' : ''}`; button.textContent = scene.sceneName; button.title = scene.sceneName;
       button.addEventListener('click', async () => { try { await obsRequest('SetCurrentProgramScene', { sceneName: scene.sceneName }); obs.activeScene = scene.sceneName; paintScenes(); await refreshSources(); } catch (e) { toast(e.message, true); } }); list.append(button);
@@ -135,7 +135,7 @@ function paintSources() {
   const list = $('sourceList'); list.replaceChildren();
   if (!obs.sources.length) {
     const empty = document.createElement('span'); empty.className = 'empty-scenes';
-    empty.textContent = obs.socket ? 'Bu sahnede kaynak yok.' : 'Bağlanınca sahne kaynakların burada görünür.'; list.append(empty); return;
+    empty.textContent = obs.connected ? 'Bu sahnede kaynak yok.' : 'Bağlanınca sahne kaynakların burada görünür.'; list.append(empty); return;
   }
   const sources = orderedSources();
   for (const [sourceIndex, source] of sources.entries()) {
@@ -187,7 +187,7 @@ function paintSources() {
   }
 }
 async function refreshSources() {
-  if (!obs.activeScene || obs.socket?.readyState !== WebSocket.OPEN) { obs.sources = []; paintSources(); return; }
+  if (!obs.activeScene || !obs.connected) { obs.sources = []; paintSources(); return; }
   const result = await obsRequest('GetSceneItemList', { sceneName: obs.activeScene });
   obs.sources = result.sceneItems || []; paintSources();
 }
@@ -197,7 +197,7 @@ function paintAudio() {
   obs.meterElements = new Map();
   if (!obs.audioInputs.length) {
     const empty = document.createElement('span'); empty.className = 'empty-scenes';
-    empty.textContent = obs.socket ? 'OBS’te ayarlanabilir ses kaynağı bulunamadı.' : 'Bağlanınca ses kaynakların burada görünür.'; list.append(empty); return;
+    empty.textContent = obs.connected ? 'OBS’te ayarlanabilir ses kaynağı bulunamadı.' : 'Bağlanınca ses kaynakların burada görünür.'; list.append(empty); return;
   }
   for (const input of obs.audioInputs) {
     const row = document.createElement('div'); row.className = 'audio-row';
@@ -242,7 +242,7 @@ function paintAudio() {
   }
 }
 async function refreshAudio() {
-  if (obs.socket?.readyState !== WebSocket.OPEN) { obs.audioInputs = []; paintAudio(); return; }
+  if (!obs.connected) { obs.audioInputs = []; paintAudio(); return; }
   const { inputs = [] } = await obsRequest('GetInputList');
   const results = await Promise.allSettled(inputs.map(async input => {
     const [volume, mute] = await Promise.all([
@@ -265,67 +265,88 @@ async function refreshObs() {
   paintScenes(); updateObsButtons();
   await Promise.all([refreshSources(), refreshAudio()]);
 }
-async function connectObs() {
-  if (obs.socket?.readyState === WebSocket.OPEN || obs.socket?.readyState === WebSocket.CONNECTING) { obs.socket.close(); return; }
-  const address = $('obsUrl').value.trim() || 'ws://127.0.0.1:4455';
-  let socket;
-  try { socket = new WebSocket(address); } catch { toast('OBS WebSocket adresi geçersiz.', true); return; }
-  obs.socket = socket; obs.busy = true; $('obsHint').textContent = 'OBS’e bağlanıyor…'; $('obsConnect').querySelector('span').textContent = 'Bağlanıyor…';
-  socket.addEventListener('message', async event => {
-    let message; try { message = JSON.parse(event.data); } catch { return; }
-    if (message.op === 0) {
-      const { rpcVersion, authentication } = message.d;
-      const identify = { rpcVersion, eventSubscriptions: 1023 | (1 << 16) };
-      if (authentication) {
-        const password = $('obsPassword').value;
-        if (!password) { toast('OBS parolası gerekiyor. Ayarlardan girin.', true); socket.close(); return; }
-        const secret = await sha256(new TextEncoder().encode(password + authentication.salt));
-        const secret64 = base64(secret);
-        const auth = await sha256(new TextEncoder().encode(secret64 + authentication.challenge));
-        identify.authentication = base64(auth);
-      }
-      socket.send(JSON.stringify({ op: 1, d: identify }));
-    } else if (message.op === 2) {
-      obs.busy = false; setStatus('obs', true, 'OBS WebSocket bağlantısı etkin');
-      try { await refreshObs(); toast('OBS Studio bağlandı.'); } catch (e) { toast(e.message, true); }
-    } else if (message.op === 5) {
-      const event = message.d.eventType, data = message.d.eventData || {};
-      if (event === 'CurrentProgramSceneChanged') { obs.activeScene = data.sceneName; paintScenes(); refreshSources().catch(e => toast(e.message, true)); }
-      if (event === 'StreamStateChanged') { obs.stream = Boolean(data.outputActive); updateObsButtons(); }
-      if (event === 'RecordStateChanged') { obs.record = Boolean(data.outputActive); updateObsButtons(); }
-      if (event === 'SceneListChanged') refreshObs().catch(() => {});
-      if (event === 'SceneItemEnableStateChanged' && data.sceneName === obs.activeScene) {
-        const item = obs.sources.find(source => source.sceneItemId === data.sceneItemId);
-        if (item) { item.sceneItemEnabled = data.sceneItemEnabled; paintSources(); }
-      }
-      if (event === 'InputMuteStateChanged') {
-        const input = obs.audioInputs.find(item => item.inputName === data.inputName);
-        if (input) { input.inputMuted = data.inputMuted; paintAudio(); }
-      }
-      if (event === 'InputVolumeChanged') {
-        const input = obs.audioInputs.find(item => item.inputName === data.inputName);
-        if (input) { input.inputVolumeMul = data.inputVolumeMul; paintAudio(); }
-      }
-      if (event === 'InputVolumeMeters') {
-        for (const meter of data.inputs || []) {
-          const fill = obs.meterElements.get(meter.inputName);
-          if (!fill) continue;
-          const peak = Math.max(0, ...(meter.inputLevelsMul || []).map(channel => Number(channel[1]) || 0));
-          const db = peak > 0 ? 20 * Math.log10(peak) : -60;
-          fill.style.width = `${Math.max(0, Math.min(100, (db + 60) / 60 * 100))}%`;
-        }
-      }
-      if (['SceneItemCreated', 'SceneItemRemoved', 'SceneItemListReindexed'].includes(event) && data.sceneName === obs.activeScene) refreshSources().catch(() => {});
-      if (event === 'InputCreated' || event === 'InputRemoved') refreshAudio().catch(() => {});
-    } else if (message.op === 7) {
-      const item = obs.requests.get(message.d.requestId); if (!item) return;
-      obs.requests.delete(message.d.requestId);
-      if (message.d.requestStatus?.result) item.resolve(message.d.responseData || {});
-      else item.reject(new Error(message.d.requestStatus?.comment || `OBS isteği başarısız (${message.d.requestStatus?.code})`));
+async function connectObs(forceConnect = false) {
+  if (!isPcClient) { toast('OBS bağlantısını PocketControl PC uygulamasında bir kez kur.'); return; }
+  const endpoint = obs.connected && !forceConnect ? '/api/obs/disconnect' : '/api/obs/connect';
+  $('obsConnect').disabled = true;
+  $('obsConnect').querySelector('span').textContent = obs.connected ? 'Bağlantı kesiliyor…' : 'OBS’e bağlanıyor…';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: $('obsUrl').value.trim() || 'ws://127.0.0.1:4455', password: $('obsPassword').value })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'OBS bağlantı ayarları kaydedilemedi.');
+    if (endpoint.endsWith('disconnect')) {
+      obs.connected = false; clearObsState(); setStatus('obs', false, 'OBS bağlantısı kapatıldı');
+    } else {
+      obs.connected = true; setStatus('obs', true, 'OBS bağlantısı bu PC’de etkin');
+      $('obsPassword').value = '';
+      await refreshObs();
+      dialog.close();
+      toast('OBS Studio PC’ye bağlandı. Telefon da bu bağlantıyı kullanacak.');
     }
-  });
-  socket.addEventListener('close', () => { obs.busy = false; obs.scenes = []; obs.sources = []; obs.audioInputs = []; obs.meterElements.clear(); obs.stream = false; obs.record = false; paintScenes(); paintSources(); paintAudio(); updateObsButtons(); setStatus('obs', false, 'WebSocket bağlantısı bekleniyor'); });
-  socket.addEventListener('error', () => { toast('OBS’e ulaşılamadı. OBS WebSocket ayarlarını kontrol edin.', true); });
+  } catch (error) {
+    toast(error.message, true);
+    if (endpoint.endsWith('connect')) setStatus('obs', false, error.message);
+  } finally {
+    $('obsConnect').disabled = !isPcClient;
+  }
+}
+
+function clearObsState() {
+  obs.scenes = []; obs.activeScene = ''; obs.sources = []; obs.audioInputs = []; obs.stream = false; obs.record = false; obs.meterElements.clear();
+  paintScenes(); paintSources(); paintAudio(); updateObsButtons();
+}
+
+function handleObsEvent(eventType, data = {}) {
+  if (eventType === 'CurrentProgramSceneChanged') { obs.activeScene = data.sceneName; paintScenes(); refreshSources().catch(e => toast(e.message, true)); }
+  if (eventType === 'StreamStateChanged') { obs.stream = Boolean(data.outputActive); updateObsButtons(); }
+  if (eventType === 'RecordStateChanged') { obs.record = Boolean(data.outputActive); updateObsButtons(); }
+  if (eventType === 'SceneListChanged') refreshObs().catch(() => {});
+  if (eventType === 'SceneItemEnableStateChanged' && data.sceneName === obs.activeScene) {
+    const item = obs.sources.find(source => source.sceneItemId === data.sceneItemId);
+    if (item) { item.sceneItemEnabled = data.sceneItemEnabled; paintSources(); }
+  }
+  if (eventType === 'InputMuteStateChanged') {
+    const input = obs.audioInputs.find(item => item.inputName === data.inputName);
+    if (input) { input.inputMuted = data.inputMuted; paintAudio(); }
+  }
+  if (eventType === 'InputVolumeChanged') {
+    const input = obs.audioInputs.find(item => item.inputName === data.inputName);
+    if (input) { input.inputVolumeMul = data.inputVolumeMul; paintAudio(); }
+  }
+  if (eventType === 'InputVolumeMeters') {
+    for (const meter of data.inputs || []) {
+      const fill = obs.meterElements.get(meter.inputName);
+      if (!fill) continue;
+      const peak = Math.max(0, ...(meter.inputLevelsMul || []).map(channel => Number(channel[1]) || 0));
+      const db = peak > 0 ? 20 * Math.log10(peak) : -60;
+      fill.style.width = `${Math.max(0, Math.min(100, (db + 60) / 60 * 100))}%`;
+    }
+  }
+  if (['SceneItemCreated', 'SceneItemRemoved', 'SceneItemListReindexed'].includes(eventType) && data.sceneName === obs.activeScene) refreshSources().catch(() => {});
+  if (eventType === 'InputCreated' || eventType === 'InputRemoved') refreshAudio().catch(() => {});
+}
+
+function startObsEvents() {
+  const events = new EventSource('/api/obs/events');
+  events.onmessage = event => {
+    let message; try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === 'status') {
+      const wasConnected = obs.connected;
+      obs.connected = Boolean(message.connected);
+      setStatus('obs', obs.connected, obs.connected ? 'OBS bağlantısı bu PC’de etkin' : (isPcClient ? 'OBS WebSocket bağlantısını bekliyor' : 'PC’deki OBS bağlantısını bekliyor'));
+      if (wasConnected && !obs.connected) clearObsState();
+    } else if (message.type === 'ready') {
+      obs.connected = true;
+      setStatus('obs', true, 'OBS bağlantısı bu PC’de etkin');
+      refreshObs().catch(error => toast(error.message, true));
+    } else if (message.type === 'obs-event') handleObsEvent(message.eventType, message.eventData);
+  };
+  events.onerror = () => {
+    if (obs.connected) { obs.connected = false; clearObsState(); setStatus('obs', false, 'PC bağlantısı bekleniyor'); }
+  };
 }
 
 async function spotifyCall(action, params = '') {
@@ -383,6 +404,8 @@ async function refreshQueue() {
 async function connectSpotify() {
   const status = await fetch('/api/status').then(r => r.json());
   if (!status.spotifyConfigured) { showSettings('spotify'); return; }
+  if (status.spotifyConnected) { spotify.connected = true; setStatus('spotify', true, 'Spotify hesabı PC’ye bağlı'); updatePlayer(); return; }
+  if (!isPcClient) { toast('Spotify hesabını PocketControl PC uygulamasında bir kez bağla.'); return; }
   window.open('/auth/login', 'pocketcontrolSpotify', 'width=520,height=720');
   clearInterval(spotify.poll);
   spotify.poll = setInterval(async () => {
@@ -392,12 +415,14 @@ async function connectSpotify() {
   setTimeout(() => clearInterval(spotify.poll), 180_000);
 }
 
-$('obsUrl').value = localStorage.getItem('pc-obs-url') || 'ws://127.0.0.1:4455';
-$('obsPassword').value = localStorage.getItem('pc-obs-password') || '';
+$('obsUrl').value = 'ws://127.0.0.1:4455';
+$('obsSettings').hidden = !isPcClient;
+$('spotifySettings').hidden = !isPcClient;
+$('settingsOpen').hidden = !isPcClient;
 $('obsSettings').addEventListener('click', () => showSettings('obs'));
 $('spotifySettings').addEventListener('click', () => showSettings('spotify'));
 $('settingsOpen').addEventListener('click', () => showSettings('obs'));
-$('saveSettings').addEventListener('click', event => { event.preventDefault(); localStorage.setItem('pc-obs-url', $('obsUrl').value.trim()); localStorage.setItem('pc-obs-password', $('obsPassword').value); dialog.close(); toast('OBS bağlantı ayarları kaydedildi.'); });
+$('saveSettings').addEventListener('click', event => { event.preventDefault(); connectObs(true); });
 $('obsConnect').addEventListener('click', connectObs);
 $('spotifyConnect').addEventListener('click', connectSpotify);
 $('streamToggle').addEventListener('click', async () => { try { await obsRequest(obs.stream ? 'StopStream' : 'StartStream'); obs.stream = !obs.stream; updateObsButtons(); } catch (e) { toast(e.message, true); } });
@@ -408,20 +433,125 @@ $('previousTrack').addEventListener('click', async () => { try { await spotifyCa
 $('shuffleToggle').addEventListener('click', async () => { try { await spotifyCall('shuffle', `?state=${!spotify.shuffle}`); setTimeout(updatePlayer, 400); } catch (e) { toast(e.message, true); } });
 $('volumeSlider').addEventListener('change', async event => { try { await spotifyCall('volume', `?value=${event.target.value}`); $('volumeValue').textContent = `${event.target.value}%`; } catch (e) { toast(e.message, true); } });
 $('refreshQueue').addEventListener('click', refreshQueue);
+$('pairPhone').addEventListener('click', openPairDialog);
+$('pairAddress').addEventListener('change', updatePairQr);
 $('sourceArrange').addEventListener('click', () => {
   obs.sourceArrange = !obs.sourceArrange; paintSources();
   if (obs.sourceArrange) toast('Kartları sürükle veya okları kullan. Sıra yalnızca bu sahnede kaydedilir.');
 });
 
 function setPage(page) {
-  if (!['home', 'obs', 'spotify'].includes(page)) page = 'home';
+  if (!['home', 'obs', 'spotify', 'layout'].includes(page) || (page === 'layout' && !document.body.classList.contains('desktop-app'))) page = 'home';
   document.body.dataset.page = page;
-  $('pageTitle').textContent = page === 'home' ? 'Bağlantılar' : page === 'obs' ? 'OBS kontrolü' : 'Spotify kontrolü';
+  $('pageTitle').textContent = page === 'home' ? 'Bağlantılar' : page === 'obs' ? 'OBS kontrolü' : page === 'spotify' ? 'Spotify kontrolü' : 'Düzenleyici';
   document.querySelectorAll('[data-page-link]').forEach(link => link.classList.toggle('active', link.dataset.pageLink === page));
   document.querySelectorAll('.rail .nav-item').forEach(link => link.classList.toggle('active', link.getAttribute('href') === `#${page}`));
 }
+document.body.classList.toggle('desktop-app', /Electron\//.test(navigator.userAgent));
+let layoutSection = localStorage.getItem('pc-layout-section') === 'spotify' ? 'spotify' : 'obs';
+let layoutEditing = false;
+const defaultWidgetSpans = { 'obs-actions': 4, 'obs-scenes': 4, 'obs-sources': 8, 'obs-mixer': 4, 'spotify-player': 6, 'spotify-volume': 6, 'spotify-queue': 12 };
+const layoutStorageKey = section => `pc-layout:${section}`;
+function readLayout(section) {
+  try { return JSON.parse(localStorage.getItem(layoutStorageKey(section)) || '{}'); }
+  catch { return {}; }
+}
+function writeLayout(section, value) { localStorage.setItem(layoutStorageKey(section), JSON.stringify(value)); }
+function layoutWidgets(section = layoutSection) {
+  const widgets = [...document.querySelectorAll(`#${section}Controls .layout-widget`)];
+  const order = readLayout(section).order;
+  if (!Array.isArray(order)) return widgets;
+  return widgets.sort((a, b) => {
+    const aIndex = order.indexOf(a.dataset.widgetId), bIndex = order.indexOf(b.dataset.widgetId);
+    return (aIndex < 0 ? order.length + widgets.indexOf(a) : aIndex) - (bIndex < 0 ? order.length + widgets.indexOf(b) : bIndex);
+  });
+}
+function applyWidgetLayout(section = layoutSection) {
+  const saved = readLayout(section), widgets = layoutWidgets(section);
+  const order = Array.isArray(saved.order) ? saved.order : [];
+  widgets.forEach((widget, index) => {
+    const id = widget.dataset.widgetId;
+    widget.style.order = String(order.indexOf(id) < 0 ? order.length + index : order.indexOf(id));
+    const span = Number(saved.sizes?.[id]) || defaultWidgetSpans[id] || 6;
+    widget.style.setProperty('--widget-span', String(span));
+    widget.draggable = false;
+    widget.classList.toggle('layout-draggable', layoutEditing && section === layoutSection);
+    const heading = widget.querySelector('.widget-heading');
+    if (!heading) return;
+    let handle = heading.querySelector('.widget-drag-handle');
+    let sizeButton = heading.querySelector('.widget-size');
+    if (layoutEditing && section === layoutSection) {
+      if (!handle) {
+        handle = document.createElement('button'); handle.type = 'button'; handle.className = 'widget-drag-handle'; handle.textContent = '⠿'; handle.title = 'Kartı sürükle'; handle.setAttribute('aria-label', `${widget.dataset.title} kartını sürükle`);
+        handle.draggable = true;
+        handle.addEventListener('dragstart', event => { event.dataTransfer.setData('text/plain', widget.dataset.widgetId); event.dataTransfer.effectAllowed = 'move'; widget.classList.add('dragging-widget'); });
+        handle.addEventListener('dragend', () => widget.classList.remove('dragging-widget'));
+        heading.prepend(handle);
+      }
+      if (!sizeButton) {
+        sizeButton = document.createElement('button'); sizeButton.type = 'button'; sizeButton.className = 'widget-size';
+        sizeButton.addEventListener('click', () => {
+          const current = Number(readLayout(section).sizes?.[id]) || defaultWidgetSpans[id] || 6;
+          const next = current === 4 ? 6 : current === 6 ? 12 : 4;
+          const latest = readLayout(section); latest.sizes = { ...(latest.sizes || {}), [id]: next }; writeLayout(section, latest); applyWidgetLayout(section);
+        });
+        heading.append(sizeButton);
+      }
+      const currentSpan = Number(saved.sizes?.[id]) || defaultWidgetSpans[id] || 6;
+      sizeButton.textContent = currentSpan === 4 ? 'Dar' : currentSpan === 6 ? 'Orta' : 'Geniş';
+      sizeButton.title = 'Kart genişliğini değiştir';
+    } else {
+      handle?.remove(); sizeButton?.remove();
+    }
+    widget.ondragover = event => { if (layoutEditing && section === layoutSection) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } };
+    widget.ondrop = event => {
+      if (!layoutEditing || section !== layoutSection) return;
+      event.preventDefault();
+      const dragged = event.dataTransfer.getData('text/plain');
+      if (!dragged || dragged === id) return;
+      const current = layoutWidgets(section).map(item => item.dataset.widgetId);
+      const from = current.indexOf(dragged), to = current.indexOf(id);
+      if (from < 0 || to < 0) return;
+      current.splice(from, 1); current.splice(to, 0, dragged);
+      const latest = readLayout(section); latest.order = current; writeLayout(section, latest); applyWidgetLayout(section);
+    };
+  });
+  if (!layoutEditing) document.querySelectorAll('.layout-widget').forEach(widget => {
+    widget.classList.remove('layout-draggable', 'dragging-widget');
+    widget.querySelector('.widget-drag-handle')?.remove(); widget.querySelector('.widget-size')?.remove();
+    widget.ondragover = null; widget.ondrop = null;
+  });
+  document.body.classList.toggle('layout-editing', layoutEditing);
+}
+function setLayoutSection(section) {
+  if (!['obs', 'spotify'].includes(section)) return;
+  layoutSection = section; localStorage.setItem('pc-layout-section', section);
+  document.body.dataset.layoutSection = section;
+  document.querySelectorAll('.layout-tab').forEach(tab => {
+    const active = tab.dataset.layoutSection === section;
+    tab.classList.toggle('active', active); tab.setAttribute('aria-selected', String(active));
+  });
+  applyWidgetLayout(section);
+}
+document.querySelectorAll('.layout-tab').forEach(tab => tab.addEventListener('click', () => setLayoutSection(tab.dataset.layoutSection)));
+$('layoutEditToggle').addEventListener('click', () => {
+  layoutEditing = !layoutEditing;
+  $('layoutEditToggle').innerHTML = layoutEditing ? '<span>✓</span> Düzeni kaydet' : '<span>↔</span> Düzeni düzenle';
+  $('layoutTip').textContent = layoutEditing ? 'Kartları tutamacından sürükle. Genişliği Dar, Orta veya Geniş olarak değiştirebilirsin.' : 'Düzenin bu bilgisayara kaydedildi.';
+  applyWidgetLayout();
+});
+$('layoutReset').addEventListener('click', () => {
+  localStorage.removeItem(layoutStorageKey(layoutSection)); layoutEditing = false;
+  $('layoutEditToggle').innerHTML = '<span>↔</span> Düzeni düzenle';
+  $('layoutTip').textContent = 'Varsayılan yerleşim geri yüklendi.'; applyWidgetLayout();
+});
+setLayoutSection(layoutSection);
 document.querySelectorAll('.rail .nav-item, .mobile-nav a').forEach(link => link.addEventListener('click', event => {
   event.preventDefault(); const page = link.getAttribute('href').slice(1);
+  if (page !== 'layout' && layoutEditing) {
+    layoutEditing = false; document.body.classList.remove('layout-editing');
+    $('layoutEditToggle').innerHTML = '<span>↔</span> Düzeni düzenle'; applyWidgetLayout();
+  }
   if (location.hash !== `#${page}`) history.pushState(null, '', `#${page}`);
   setPage(page);
 }));
@@ -429,6 +559,56 @@ window.addEventListener('hashchange', () => setPage(location.hash.slice(1)));
 setPage(location.hash.slice(1) || 'home');
 
 fetch('/api/status').then(r => r.json()).then(state => {
-  if (state.spotifyConnected) { spotify.connected = true; setStatus('spotify', true, 'Spotify hesabı bağlı'); updatePlayer(); setInterval(updatePlayer, 5000); }
-  else if (!state.spotifyConfigured) $('spotifyHint').textContent = 'Client ID kurulumunu bekliyor';
+  spotify.connected = Boolean(state.spotifyConnected);
+  setStatus('spotify', spotify.connected, spotify.connected ? 'Spotify hesabı PC’ye bağlı' : (!state.spotifyConfigured ? 'Client ID kurulumunu bekliyor' : (isPcClient ? 'Spotify hesabı bağlanmayı bekliyor' : 'PC’deki Spotify bağlantısını bekliyor')));
+  if (spotify.connected) { updatePlayer(); setInterval(updatePlayer, 5000); }
 }).catch(() => toast('Yerel servis yanıt vermiyor.', true));
+
+async function openPairDialog() {
+  const button = $('pairPhone'); button.disabled = true;
+  try {
+    const response = await fetch('/api/pairing');
+    const result = await response.json();
+    if (!response.ok || !result.addresses?.length) throw new Error('Bu bilgisayarda kullanılabilir yerel ağ adresi bulunamadı.');
+    const select = $('pairAddress'); select.replaceChildren();
+    for (const item of result.addresses) {
+      const option = document.createElement('option'); option.value = item.address; option.textContent = item.url; select.append(option);
+    }
+    await updatePairQr();
+    $('pairDialog').showModal();
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+}
+
+async function updatePairQr() {
+  const address = $('pairAddress').value;
+  if (!address) return;
+  const result = await fetch('/api/pairing');
+  const pairing = await result.json();
+  const target = pairing.addresses?.find(item => item.address === address);
+  if (!target) return;
+  $('pairQr').src = `/api/pairing/qr.svg?address=${encodeURIComponent(address)}&v=${Date.now()}`;
+  $('pairUrl').textContent = target.url;
+}
+
+fetch('/api/obs/status').then(r => r.json()).then(status => {
+  if (status.address) $('obsUrl').value = status.address;
+  obs.connected = Boolean(status.connected);
+  setStatus('obs', obs.connected, obs.connected ? 'OBS bağlantısı bu PC’de etkin' : (isPcClient ? 'OBS WebSocket bağlantısını bekliyor' : 'PC’deki OBS bağlantısını bekliyor'));
+  if (obs.connected) refreshObs().catch(error => toast(error.message, true));
+  if (isPcClient) $('pairPhone').hidden = false;
+  if (isPcClient && !status.configured) migrateLegacyObsSettings();
+}).catch(() => {});
+startObsEvents();
+
+async function migrateLegacyObsSettings() {
+  const address = localStorage.getItem('pc-obs-url');
+  if (!address) return;
+  try {
+    const response = await fetch('/api/obs/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, password: localStorage.getItem('pc-obs-password') || '' }) });
+    if (!response.ok) return;
+    localStorage.removeItem('pc-obs-url'); localStorage.removeItem('pc-obs-password');
+    $('obsUrl').value = address;
+    toast('OBS ayarların PC’ye taşındı; telefon da artık aynı bağlantıyı kullanacak.');
+  } catch { /* Keep the old local settings so migration can retry on next launch. */ }
+}

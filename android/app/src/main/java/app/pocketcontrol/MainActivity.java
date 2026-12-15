@@ -30,6 +30,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import androidx.core.content.FileProvider;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 import org.json.JSONObject;
 
@@ -134,7 +137,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
         titleParams.topMargin = dp(12);
         page.addView(title, titleParams);
-        TextView description = text("Telefon ve bilgisayar aynı Wi-Fi ağına bağlı olsun. PocketControl bilgisayarını otomatik bulmayı deneyecek.", 14, MUTED, false);
+        TextView description = text("QR kodunu tarayarak bilgisayara bağlan veya aynı Wi-Fi ağında otomatik aramayı dene.", 14, MUTED, false);
         description.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(-1, -2);
         descriptionParams.topMargin = dp(12);
@@ -145,6 +148,20 @@ public class MainActivity extends Activity {
         discoverParams.topMargin = dp(24);
         page.addView(discover, discoverParams);
         setupDiscoverButton = discover;
+
+        Button scanQr = new Button(this);
+        scanQr.setText("QR kodu tara"); scanQr.setTextSize(13); scanQr.setTextColor(GREEN); scanQr.setAllCaps(false);
+        scanQr.setBackground(rounded(PANEL, Color.rgb(57, 67, 59), 8));
+        LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(-1, dp(48));
+        scanParams.topMargin = dp(9);
+        page.addView(scanQr, scanParams);
+
+        Button updateButton = new Button(this);
+        updateButton.setText("Güncellemeleri denetle"); updateButton.setTextSize(12); updateButton.setTextColor(GREEN); updateButton.setAllCaps(false);
+        updateButton.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams updateParams = new LinearLayout.LayoutParams(-1, dp(44));
+        updateParams.topMargin = dp(4);
+        page.addView(updateButton, updateParams);
 
         Button manualToggle = new Button(this);
         manualToggle.setText("Adresle elle bağlan"); manualToggle.setTextSize(12); manualToggle.setTextColor(MUTED); manualToggle.setAllCaps(false);
@@ -186,6 +203,7 @@ public class MainActivity extends Activity {
         messageParams.topMargin = dp(10);
         page.addView(message, messageParams);
         setupMessage = message;
+        updateButton.setOnClickListener(v -> checkForUpdateFromSetup(updateButton, address, message));
         Button connect = button("Bağlantıyı dene");
         LinearLayout.LayoutParams connectParams = new LinearLayout.LayoutParams(-1, dp(52));
         connectParams.topMargin = dp(16);
@@ -196,24 +214,8 @@ public class MainActivity extends Activity {
             manualToggle.setText(open ? "Elle bağlantıyı kapat" : "Adresle elle bağlan");
         });
         discover.setOnClickListener(v -> findAndConnect(discover, message));
-        connect.setOnClickListener(v -> {
-            String url = normalizeAddress(address.getText().toString());
-            if (url == null) { message.setText("Adres http:// ile başlamalı ve bilgisayarının IP adresini içermeli."); return; }
-            connect.setEnabled(false);
-            connect.setText("Bilgisayar aranıyor…");
-            message.setText("");
-            new Thread(() -> {
-                String result = checkServer(url);
-                runOnUiThread(() -> {
-                    connect.setEnabled(true);
-                    connect.setText("Bağlantıyı dene");
-                    if (result == null) {
-                        preferences.edit().putString(SERVER_KEY, url).apply();
-                        showDashboard(url);
-                    } else message.setText(result);
-                });
-            }).start();
-        });
+        connect.setOnClickListener(v -> connectToAddress(address.getText().toString(), connect, message));
+        scanQr.setOnClickListener(v -> scanConnectionQr(scanQr, address, connect, message));
 
         TextView footer = text("PocketControl bilgisayarda açık olmalı. Windows güvenlik duvarı yerel ağ izni isteyebilir.", 10, Color.rgb(93, 104, 95), false);
         footer.setGravity(Gravity.CENTER);
@@ -236,12 +238,15 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String result = checkServer(saved) == null ? saved : null;
             List<DiscoveredServer> servers = result == null ? discoverServers() : new ArrayList<>();
+            String updateBase = result != null ? result : (servers.size() == 1 ? servers.get(0).base : null);
+            JSONObject availableUpdate = updateBase == null ? null : findNewerUpdate(updateBase);
             final String connected = result;
             runOnUiThread(() -> {
                 if (connected != null) {
                     preferences.edit().putString(SERVER_KEY, connected).apply(); showDashboard(connected);
                 } else if (!servers.isEmpty()) selectDiscoveredServer(servers);
                 else if (setupMessage != null) setupMessage.setText("Bilgisayar bulunamadı. PocketControl’ün bilgisayarda açık ve Windows güvenlik duvarında izinli olduğundan emin ol.");
+                if (availableUpdate != null) showUpdateAvailable(updateBase, availableUpdate);
             });
         }).start();
     }
@@ -251,11 +256,14 @@ public class MainActivity extends Activity {
         discoveryRunning = true; button.setEnabled(false); button.setText("Aynı Wi-Fi aranıyor…"); message.setText("Bilgisayardaki PocketControl açık olmalı.");
         new Thread(() -> {
             List<DiscoveredServer> servers = discoverServers();
+            String updateBase = servers.size() == 1 ? servers.get(0).base : null;
+            JSONObject availableUpdate = updateBase == null ? null : findNewerUpdate(updateBase);
             runOnUiThread(() -> {
                 discoveryRunning = false; button.setEnabled(true); button.setText("Yeniden ara");
                 if (servers.isEmpty()) {
                     message.setText("Bilgisayar bulunamadı. PocketControl’ü bilgisayarda açıp aynı Wi-Fi ağına bağlanın. Olmazsa Windows güvenlik duvarında yerel ağ izni verin.");
                 } else selectDiscoveredServer(servers);
+                if (availableUpdate != null) showUpdateAvailable(updateBase, availableUpdate);
             });
         }).start();
     }
@@ -309,6 +317,45 @@ public class MainActivity extends Activity {
         return address;
     }
 
+    private void connectToAddress(String value, Button connect, TextView message) {
+        String url = normalizeAddress(value);
+        if (url == null) { message.setText("QR kodunda veya adreste geçerli PocketControl bağlantısı bulunamadı."); return; }
+        connect.setEnabled(false);
+        connect.setText("Bilgisayara bağlanıyor…");
+        message.setText("");
+        new Thread(() -> {
+            String result = checkServer(url);
+            runOnUiThread(() -> {
+                connect.setEnabled(true);
+                connect.setText("Bağlantıyı dene");
+                if (result == null) {
+                    preferences.edit().putString(SERVER_KEY, url).apply();
+                    showDashboard(url);
+                } else message.setText(result);
+            });
+        }).start();
+    }
+
+    private void scanConnectionQr(Button scan, EditText address, Button connect, TextView message) {
+        GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build();
+        scan.setEnabled(false);
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener(this, barcode -> {
+                scan.setEnabled(true);
+                String value = barcode.getRawValue();
+                if (normalizeAddress(value) == null) { message.setText("Bu QR kod bir PocketControl bağlantı adresi içermiyor."); return; }
+                address.setText(value);
+                connectToAddress(value, connect, message);
+            })
+            .addOnCanceledListener(this, () -> scan.setEnabled(true))
+            .addOnFailureListener(this, error -> {
+                scan.setEnabled(true);
+                message.setText("QR tarayıcı açılamadı. Google Play Hizmetlerinin güncel ve kullanılabilir olduğundan emin ol.");
+            });
+    }
+
     private String checkServer(String base) {
         HttpURLConnection connection = null;
         try {
@@ -345,7 +392,7 @@ public class MainActivity extends Activity {
         TextView title = text("▦  pocketcontrol", 15, TEXT, true);
         top.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
         Button update = new Button(this);
-        update.setText("Güncelle"); update.setTextSize(11); update.setTextColor(GREEN); update.setAllCaps(false);
+        update.setText("Güncellemeler"); update.setTextSize(11); update.setTextColor(GREEN); update.setAllCaps(false);
         update.setBackgroundColor(Color.TRANSPARENT);
         top.addView(update, new LinearLayout.LayoutParams(dp(78), dp(48)));
         update.setOnClickListener(v -> checkForUpdate(base));
@@ -399,32 +446,89 @@ public class MainActivity extends Activity {
     private void checkForUpdate(String base) {
         ProgressDialog loading = ProgressDialog.show(this, "", "Güncelleme denetleniyor…", true, false);
         new Thread(() -> {
-            HttpURLConnection connection = null;
             try {
-                connection = (HttpURLConnection) new URL(base + "/api/mobile/update").openConnection();
-                connection.setConnectTimeout(6000); connection.setReadTimeout(6000);
-                if (connection.getResponseCode() != 200) throw new Exception("Güncelleme bilgisi alınamadı. Bilgisayardaki PocketControl’ı güncelleyin.");
-                JSONObject update = new JSONObject(readText(connection.getInputStream()));
-                if (!update.optBoolean("available")) throw new Exception("Bu bilgisayarda henüz Android güncellemesi yok.");
-                long latestVersion = update.getLong("versionCode");
-                String latestName = update.optString("versionName", "");
-                long installedVersion = getInstalledVersionCode();
+                JSONObject update = fetchUpdateManifest(base);
                 runOnUiThread(() -> {
                     loading.dismiss();
-                    if (latestVersion <= installedVersion) {
-                        android.widget.Toast.makeText(this, "Uygulama güncel (" + latestName + ").", android.widget.Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    new AlertDialog.Builder(this).setTitle("Güncelleme hazır")
-                        .setMessage("PocketControl " + latestName + " sürümü indirilecek. Android yükleme için onay isteyecek.")
-                        .setNegativeButton("Daha sonra", null)
-                        .setPositiveButton("İndir ve yükle", (dialog, which) -> downloadUpdate(base, update))
-                        .show();
+                    showUpdateResult(base, update);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> { loading.dismiss(); android.widget.Toast.makeText(this, error.getMessage(), android.widget.Toast.LENGTH_LONG).show(); });
-            } finally { if (connection != null) connection.disconnect(); }
+            }
         }).start();
+    }
+
+    private void checkForUpdateFromSetup(Button button, EditText address, TextView message) {
+        if (!button.isEnabled()) return;
+        String enteredAddress = address.getText().toString().trim();
+        String savedAddress = preferences.getString(SERVER_KEY, null);
+        button.setEnabled(false); button.setText("Denetleniyor…");
+        new Thread(() -> {
+            String base = null;
+            try {
+                if (!enteredAddress.isEmpty()) {
+                    base = normalizeAddress(enteredAddress);
+                    if (base == null) throw new Exception("Bilgisayar adresi geçersiz. Örnek: http://192.168.1.105:4173");
+                    if (checkServer(base) != null) base = null;
+                }
+                if (base == null && savedAddress != null && checkServer(savedAddress) == null) base = savedAddress;
+                if (base == null) {
+                    List<DiscoveredServer> servers = discoverServers();
+                    if (servers.isEmpty()) throw new Exception("Bilgisayar bulunamadı. Bilgisayarında PocketControl açık olmalı; adresini elle girip yeniden dene.");
+                    base = servers.get(0).base;
+                }
+                JSONObject update = fetchUpdateManifest(base);
+                String updateBase = base;
+                runOnUiThread(() -> {
+                    button.setEnabled(true); button.setText("Güncellemeleri denetle");
+                    message.setText(""); showUpdateResult(updateBase, update);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    button.setEnabled(true); button.setText("Güncellemeleri denetle");
+                    message.setText(error.getMessage());
+                    android.widget.Toast.makeText(this, error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private JSONObject fetchUpdateManifest(String base) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(base.replaceAll("/+$", "") + "/api/mobile/update").openConnection();
+            connection.setConnectTimeout(6000); connection.setReadTimeout(6000);
+            if (connection.getResponseCode() != 200) throw new Exception("Güncelleme bilgisi alınamadı. Bilgisayardaki PocketControl’ı güncelleyin.");
+            JSONObject update = new JSONObject(readText(connection.getInputStream()));
+            if (!update.optBoolean("available")) throw new Exception("Bu bilgisayarda henüz Android güncellemesi yok.");
+            return update;
+        } finally { if (connection != null) connection.disconnect(); }
+    }
+
+    private void showUpdateResult(String base, JSONObject update) {
+        String latestName = update.optString("versionName", "");
+        if (update.optLong("versionCode", 0) <= getInstalledVersionCode()) {
+            android.widget.Toast.makeText(this, "Uygulama güncel (" + latestName + ").", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        showUpdateAvailable(base, update);
+    }
+
+    private void showUpdateAvailable(String base, JSONObject update) {
+        if (isFinishing()) return;
+        String latestName = update.optString("versionName", "");
+        new AlertDialog.Builder(this).setTitle("Güncelleme bulundu")
+            .setMessage("PocketControl " + latestName + " sürümü indirilecek. Android yükleme için onay isteyecek.")
+            .setNegativeButton("Daha sonra", null)
+            .setPositiveButton("İndir ve yükle", (dialog, which) -> downloadUpdate(base, update))
+            .show();
+    }
+
+    private JSONObject findNewerUpdate(String base) {
+        try {
+            JSONObject update = fetchUpdateManifest(base);
+            return update.optLong("versionCode", 0) > getInstalledVersionCode() ? update : null;
+        } catch (Exception ignored) { return null; }
     }
 
     private long getInstalledVersionCode() {

@@ -1,58 +1,59 @@
 # PocketControl
 
-PocketControl, bilgisayarınızdaki uygulamaları tek bir yerel web panelinden yönetmek için hazırlanmış başlangıç sürümüdür. Panel masaüstünde veya aynı yerel ağdaki telefonda açılabilir.
+PocketControl, OBS Studio ve Spotify’ı Windows masaüstü uygulamasından ve aynı yerel ağdaki Android telefondan kontrol eder. 0.8.0 sürümünde PC bağlantılarını tek yerde tutar; telefon PC ile QR kod üzerinden eşleşir.
 
-## Başlatma
+## İndir
 
-Node.js 20 veya üzeri yeterlidir; ek paket yüklemeniz gerekmez.
+- Windows kurulum dosyası: [`PocketControl-Setup-0.8.0.exe`](https://github.com/MagEren/PocketControl/releases/tag/v0.8.0)
+- Android uygulaması: [`PocketControl-mobile.apk`](https://github.com/MagEren/PocketControl/releases/tag/v0.8.0)
+
+GitHub deposu özeldir. Sürüm dosyalarını indirmek için depo davetlisi olmanız gerekir.
+
+## Windows’ta başlatma
+
+Kurulum dosyasını çalıştırıp PocketControl’ü açın. Uygulama yerel kontrol sunucusunu başlatır ve masaüstü penceresini açar. Windows Güvenlik Duvarı özel ağ erişimi sorarsa PocketControl’e izin verin.
+
+## Android’den bağlanma
+
+1. Windows uygulamasını açın.
+2. PC uygulamasında **Telefonu bağla** seçeneğini açın.
+3. Android’de PocketControl’ü açıp **QR kodu tara**ya dokunun ve ekrandaki kodu okutun.
+
+Telefon ve bilgisayar aynı Wi-Fi ağına bağlı olmalı. QR kod IP adresini otomatik aktarır; ağ cihazları birbirinden yalıtılmışsa yönlendirici veya Windows Güvenlik Duvarı ayarları da bağlantıya izin vermelidir. Otomatik keşif ve elle adres girişi de kullanılabilir.
+
+## OBS Studio
+
+OBS’te **Araçlar → WebSocket Sunucu Ayarları** bölümünden WebSocket sunucusunu etkinleştirin; varsayılan port `4455` kalabilir. PocketControl PC’de OBS ayarlarını bir kez girip bağlanın. OBS parolası Windows’un şifreli uygulama depolamasında saklanır ve mobil kontroller aynı PC bağlantısını kullanır. OBS yeniden başlarsa PocketControl yeniden bağlanmayı dener.
+
+Kontroller sahne değiştirme, kaynak görünürlüğü, yayın/kayıt, ses kaynaklarını sessize alma ve ses düzeyini içerir.
+
+## Spotify
+
+Spotify Web API için Spotify Premium hesabı ve etkin bir Spotify Connect cihazı gerekir.
+
+1. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) üzerinden bir uygulama oluşturun.
+2. Redirect URI olarak `http://127.0.0.1:4173/auth/callback` ekleyin.
+3. Client ID’yi proje kökündeki `.env` dosyasında `SPOTIFY_CLIENT_ID` alanına yazın.
+4. PocketControl PC uygulamasını açıp Spotify’ı bir kez bağlayın. Android aynı PC oturumunu kullanır.
+
+OAuth PKCE kullanılır; Spotify Client Secret gerekmez. Yenileme belirteci Windows’un şifreli uygulama depolamasında tutulur. Spotify oturumu yenilenemiyorsa PC’den yeniden bağlanın.
+
+## Android güncellemeleri
+
+PC sürümü güncel Android APK’sını yerel ağdaki telefona sunar. Android uygulamasındaki **Güncellemeleri denetle** seçeneği PC sunucusunu kontrol eder. Yeni APK indirilince Android sisteminin yükleme onayı gerekir; sessiz kurulum desteklenmez. APK sürümü değiştiğinde PC kurulumunu da güncelleyin; masaüstü kurulumu Android APK’sını paketinde taşır.
+
+## Geliştirme
+
+Node.js 20+ ve Android Studio gerekir. Projeyi çalıştırmak için:
 
 ```powershell
+npm install
 Copy-Item .env.example .env
 node server.js
 ```
 
-Ardından bilgisayarda [http://localhost:4173](http://localhost:4173) adresini açın. Telefonda kullanmak için aynı Wi-Fi ağındayken bilgisayarınızın yerel IP adresini kullanın: `http://BILGISAYAR_IP_ADRESI:4173`. Windows Güvenlik Duvarı Node.js için yerel ağ izni sorarsa özel ağlarda erişime izin verin.
+Yerel web paneli geliştirme sırasında `http://localhost:4173` adresinde açılır. Ana kullanım Windows masaüstü uygulaması ve Android uygulamasıdır.
 
-## OBS Studio
+Android APK’sı Android Studio’dan veya `android/` klasöründe Gradle ile derlenir. Windows kurulum paketi, güncel APK ile birlikte `npm run desktop:dist` komutuyla oluşturulur. `versionCode` ve `versionName` değerlerini Android’de; masaüstü sürümünü `package.json` dosyasında güncelleyin. Oluşturulan Windows setup `dist/` klasörüne çıkar.
 
-OBS’te **Araçlar → WebSocket Sunucu Ayarları** bölümünü açıp WebSocket sunucusunu etkinleştirin. Port varsayılan olarak `4455` kalabilir. İsterseniz parola belirleyin. PocketControl panelinde OBS **Ayarlar** düğmesinden adresi ve parolayı girin. Bilgisayarda varsayılan adres `ws://127.0.0.1:4455`; telefondan bağlanırken OBS adresini bilgisayarın yerel IP’siyle değiştirin (ör. `ws://192.168.1.20:4455`). OBS WebSocket’in ağdan erişilmesine izin vermek için işletim sistemi güvenlik duvarı kuralı gerekebilir.
-
-Panel OBS sahnelerini listeler, etkin sahneyi değiştirir, seçili sahnedeki kaynakların görünürlüğünü açıp kapatır, yayını başlatıp durdurur ve kaydı kontrol eder. Ses mikseri, desteklenen ses girişlerinin mute durumunu ve düzeyini kontrol eder; canlı ses seviyesi göstergeleri OBS WebSocket’in `InputVolumeMeters` olayını kullanır. WebSocket bağlantısı doğrudan tarayıcıdan OBS’e kurulur; OBS parolası yalnızca o tarayıcının yerel depolamasında tutulur.
-
-## Spotify
-
-Spotify bağlantısı Spotify Web API’yi kullanır ve **Spotify Premium** hesabı ile etkin bir Spotify Connect cihazı gerektirir.
-
-1. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) üzerinden uygulama oluşturun.
-2. Uygulamanın Redirect URI listesine `http://127.0.0.1:4173/auth/callback` ekleyin.
-3. Uygulamanın **Client ID** değerini `.env` dosyasındaki `SPOTIFY_CLIENT_ID` alanına yazın.
-4. Sunucuyu yeniden başlatıp PocketControl’da Spotify’a bağlanın. Spotify hesabı onay sayfası açılır.
-
-PocketControl OAuth PKCE kullanır; Spotify Client Secret istemez. Erişim belirteci yerel sunucunun belleğinde tutulur ve sunucu yeniden başlatıldığında Spotify’a yeniden bağlanmak gerekir. Spotify API, etkin bir oynatma cihazı yoksa oynatma işlemlerini reddedebilir. Bu sürümde parça bilgisi, oynat/duraklat, önceki/sonraki parça, karışık çalma ve ses düzeyi kontrolleri bulunur.
-
-## Sınırlar
-
-- Bu sürüm yerel kullanım içindir; `0.0.0.0` adresinde dinlediği için güvenilir ağlarda çalıştırın.
-- OBS WebSocket varsayılan ayarları bağlantıyı yalnızca bilgisayardan kabul edebilir. Telefon erişimi için OBS ve Windows güvenlik duvarında yerel ağ bağlantısına izin verin.
-- Telefonda Spotify OAuth bağlantısını başlatmak için paneli önce bilgisayardaki `localhost` adresinden açıp Spotify hesabını bağlayın. Spotify’ın loopback OAuth adresi bilgisayarı işaret eder; telefondaki `127.0.0.1` bilgisayar değildir.
-
-## Android uygulaması
-
-`android/` klasörü, PocketControl sunucusuna bağlanan yerel Android WebView uygulamasını içerir. Telefon ve bilgisayar aynı Wi-Fi ağına bağlıyken uygulama PocketControl bilgisayarını otomatik bulur ve adresini kaydeder. IP değişirse sonraki açılışta otomatik olarak yeniden keşfeder. Otomatik keşif çalışmazsa elle adres girişi de kullanılabilir. OBS parola ayarı Android uygulamasının kendi web depolamasında ayrıca kaydedilir. Spotify hesabı daha önce bilgisayarda bağlanmış olmalıdır.
-
-APK oluşturmak için Android Studio’da `android/` klasörünü açın, Gradle eşitlemesinin tamamlanmasını bekleyin ve **Build → Generate Bundle(s) / APK(s) → Generate APK(s)** seçin. APK `android/app/build/outputs/apk/debug/app-debug.apk` altında çıkar. Sürüm numarası `android/app/build.gradle` dosyasındaki `versionCode` ve `versionName` değerleridir; her yeni APK’da artırın.
-
-Android uygulamasındaki **Güncelle** düğmesi, bağlı bilgisayardaki PocketControl sunucusunun sunduğu APK sürümünü kontrol eder, indirir ve Android’in kurulum onayını açar. Kullanıcı ilk kullanımda PocketControl’dan uygulama yükleme izni vermelidir. Sessiz kurulum desteklenmez.
-
-## Windows masaüstü uygulaması
-
-Windows masaüstü uygulaması PocketControl sunucusunu başlatır ve paneli kendi penceresinde açar. Android uygulaması da masaüstü uygulaması çalışırken bilgisayarın yerel IP adresi ve `4173` portu üzerinden sunucuya bağlanabilir.
-
-Kurulum dosyası oluşturmak için önce yeni Android APK’sını Android Studio ile derleyin. Sonra Node.js 20+ olan geliştirme bilgisayarında:
-
-```powershell
-npm install
-npm run desktop:dist
-```
-
-`dist/PocketControl-Setup-0.7.0.exe` kurulum dosyasını paylaşın. Her yeni Android APK için yeni Windows kurulum dosyası da oluşturun ve kurun; PC uygulaması telefonlara sunacağı APK’yı içinde taşır. Spotify Client ID `.env` dosyasından yüklenip paket kaynağına ayrı olarak kopyalanır; Client Secret kullanılmaz. Spotify uygulamanız Personal erişimindeyse diğer Spotify hesaplarını Dashboard’daki **User Management** listesine ekleyin.
+`.env`, `desktop-resources/`, `dist/`, imzalama anahtarları ve derleme çıktıları depoya eklenmemelidir.

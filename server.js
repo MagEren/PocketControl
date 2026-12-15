@@ -2,11 +2,14 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { hostname } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createObsController } from './obs-control.js';
+import QRCode from 'qrcode';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const appVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 try {
   const envFile = await readFile(join(root, '.env'), 'utf8');
   for (const line of envFile.split(/\r?\n/)) {
@@ -36,8 +39,12 @@ const html = (res, status, body) => {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(body);
 };
 const hash = value => createHash('sha256').update(value).digest('base64url');
+const pairingAddresses = () => Object.values(networkInterfaces()).flatMap(items => items || [])
+  .filter(item => item.family === 'IPv4' && !item.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(item.address))
+  .map(item => item.address)
+  .sort((a, b) => Number(b.startsWith('192.168.')) - Number(a.startsWith('192.168.')) || a.localeCompare(b));
 
-async function spotifyFetch(path, options = {}) {
+async function spotifyFetch(path, options = {}, credentialStore) {
   if (!spotifyToken) throw new Error('Spotify oturumu yok. Yeniden bağlanın.');
   if (spotifyToken.expires < Date.now()) {
     if (!spotifyToken.refresh_token) throw new Error('Spotify oturumu süresi doldu. Yeniden bağlanın.');
@@ -45,6 +52,7 @@ async function spotifyFetch(path, options = {}) {
     const renewed = await response.json();
     if (!response.ok) { spotifyToken = null; throw new Error('Spotify oturumu yenilenemedi. Yeniden bağlanın.'); }
     spotifyToken = { ...spotifyToken, ...renewed, refresh_token: renewed.refresh_token || spotifyToken.refresh_token, expires: Date.now() + renewed.expires_in * 1000 - 30_000 };
+    try { await credentialStore?.set?.('spotify', JSON.stringify(spotifyToken)); } catch (error) { console.warn(`Spotify oturumu diske kaydedilemedi: ${error.message}`); }
   }
   const response = await fetch(`https://api.spotify.com/v1${path}`, {
     ...options, headers: { Authorization: `Bearer ${spotifyToken.access_token}`, ...(options.headers || {}) }
@@ -55,11 +63,32 @@ async function spotifyFetch(path, options = {}) {
   return body;
 }
 
-export function createPocketControlServer() {
+export function createPocketControlServer({ credentialStore } = {}) {
+  const obs = createObsController({ credentialStore });
+  const ready = (async () => {
+    try {
+      const saved = await credentialStore?.get?.('spotify');
+      if (saved) spotifyToken = JSON.parse(saved);
+    } catch { spotifyToken = null; }
+    await obs.initialize();
+  })();
   const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
-    if (url.pathname === '/api/status') return json(res, 200, { spotifyConfigured: Boolean(clientId), spotifyConnected: Boolean(spotifyToken) });
+    await ready;
+    if (await obs.handle(req, res, url)) return;
+    if (url.pathname === '/api/status') return json(res, 200, { appVersion, spotifyConfigured: Boolean(clientId), spotifyConnected: Boolean(spotifyToken) });
+    if (url.pathname === '/api/pairing' && req.method === 'GET') {
+      const addresses = pairingAddresses().map(address => ({ address, url: `http://${address}:${port}` }));
+      return json(res, 200, { name: hostname(), addresses });
+    }
+    if (url.pathname === '/api/pairing/qr.svg' && req.method === 'GET') {
+      const address = url.searchParams.get('address');
+      if (!pairingAddresses().includes(address)) return json(res, 400, { error: 'Bu adres bilgisayarın yerel ağ adresleri arasında değil.' });
+      const svg = await QRCode.toString(`http://${address}:${port}`, { type: 'svg', errorCorrectionLevel: 'M', margin: 2, width: 256, color: { dark: '#111411', light: '#ffffff' } });
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(svg);
+    }
     if (url.pathname === '/api/mobile/update') {
       try {
         const update = JSON.parse(await readFile(join(mobileUpdateDir, 'mobile-update.json'), 'utf8'));
@@ -96,11 +125,12 @@ export function createPocketControlServer() {
       const token = await response.json();
       if (!response.ok) return html(res, 400, `Spotify token alınamadı: ${token.error_description || token.error}`);
       spotifyToken = { ...token, expires: Date.now() + token.expires_in * 1000 - 30_000 };
+      try { await credentialStore?.set?.('spotify', JSON.stringify(spotifyToken)); } catch (error) { console.warn(`Spotify oturumu diske kaydedilemedi: ${error.message}`); }
       return html(res, 200, '<!doctype html><meta charset="utf-8"><title>PocketControl</title><body style="font:16px system-ui;background:#101311;color:#edf4ed;padding:40px"><h2>Spotify bağlandı ✓</h2><p>Bu pencereyi kapatıp PocketControl’a dönün.</p><script>setTimeout(()=>window.close(),1200)</script></body>');
     }
     if (url.pathname.startsWith('/api/spotify/')) {
-      if (url.pathname === '/api/spotify/player') return json(res, 200, await spotifyFetch('/me/player'));
-      if (url.pathname === '/api/spotify/queue') return json(res, 200, await spotifyFetch('/me/player/queue'));
+      if (url.pathname === '/api/spotify/player') return json(res, 200, await spotifyFetch('/me/player', {}, credentialStore));
+      if (url.pathname === '/api/spotify/queue') return json(res, 200, await spotifyFetch('/me/player/queue', {}, credentialStore));
       if (url.pathname === '/api/spotify/skip-to-queue-item') {
         if (req.method !== 'POST') return json(res, 405, { error: 'Bu işlem için POST isteği gerekir.' });
         let body = '';
@@ -112,23 +142,23 @@ export function createPocketControlServer() {
         try { request = JSON.parse(body); } catch { return json(res, 400, { error: 'Spotify parça bilgisi geçersiz.' }); }
         const { uri, queueIndex } = request;
         if (typeof uri !== 'string' || !/^spotify:(track|episode):[A-Za-z0-9]+$/.test(uri) || !Number.isInteger(queueIndex) || queueIndex < 0 || queueIndex >= 12) return json(res, 400, { error: 'Spotify parça bilgisi geçersiz.' });
-        const playbackQueue = await spotifyFetch('/me/player/queue');
+        const playbackQueue = await spotifyFetch('/me/player/queue', {}, credentialStore);
         const queue = playbackQueue.queue || [];
         let targetIndex = queue[queueIndex]?.uri === uri ? queueIndex : queue.findIndex((item, index) => index >= queueIndex && item.uri === uri);
         if (targetIndex < 0) targetIndex = queue.findIndex(item => item.uri === uri);
         if (targetIndex < 0) return json(res, 409, { error: 'Parça kuyruktan çıkmış. Listeyi yenileyip tekrar dene.' });
         for (let i = 0; i <= targetIndex; i++) {
-          await spotifyFetch('/me/player/next', { method: 'POST' });
+          await spotifyFetch('/me/player/next', { method: 'POST' }, credentialStore);
           if (i < targetIndex) await new Promise(resolve => setTimeout(resolve, 350));
         }
         return json(res, 200, { ok: true, skipped: targetIndex + 1 });
       }
       if (url.pathname === '/api/spotify/volume') {
         const volume = Math.max(0, Math.min(100, Number(url.searchParams.get('value'))));
-        return json(res, 200, await spotifyFetch(`/me/player/volume?volume_percent=${volume}`, { method: 'PUT' }));
+        return json(res, 200, await spotifyFetch(`/me/player/volume?volume_percent=${volume}`, { method: 'PUT' }, credentialStore));
       }
       const actions = { '/api/spotify/play': ['PUT', '/me/player/play'], '/api/spotify/pause': ['PUT', '/me/player/pause'], '/api/spotify/next': ['POST', '/me/player/next'], '/api/spotify/previous': ['POST', '/me/player/previous'], '/api/spotify/shuffle': ['PUT', `/me/player/shuffle?state=${url.searchParams.get('state') === 'true'}`] };
-      if (actions[url.pathname]) { const [method, path] = actions[url.pathname]; return json(res, 200, await spotifyFetch(path, { method })); }
+      if (actions[url.pathname]) { const [method, path] = actions[url.pathname]; return json(res, 200, await spotifyFetch(path, { method }, credentialStore)); }
       return json(res, 404, { error: 'Bilinmeyen Spotify işlemi.' });
     }
     const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
@@ -146,7 +176,8 @@ export function createPocketControlServer() {
     discovery.send(reply, remote.port, remote.address);
   });
   discovery.bind(Number(process.env.DISCOVERY_PORT || 4174), '0.0.0.0', () => discovery.setBroadcast(true));
-  server.on('close', () => { try { discovery.close(); } catch { /* Already closed. */ } });
+  server.ready = ready;
+  server.on('close', () => { try { discovery.close(); } catch { /* Already closed. */ } obs.close(); });
   return server;
 }
 

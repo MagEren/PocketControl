@@ -1,11 +1,12 @@
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 let mainWindow;
 let pocketControlServer;
 let ownsServer = false;
+let credentialStore;
 
 function readEnv(text) {
   for (const line of text.split(/\r?\n/)) {
@@ -34,20 +35,43 @@ async function loadConfiguration() {
   process.env.PORT ||= '4173';
 }
 
-function isPocketControlRunning(port) {
+function isPocketControlRunning(port, expectedVersion) {
   return new Promise(resolve => {
     const request = http.get(`http://127.0.0.1:${port}/api/status`, response => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { body += chunk; });
       response.on('end', () => {
-        try { const status = JSON.parse(body); resolve(response.statusCode === 200 && 'spotifyConnected' in status); }
+        try { const status = JSON.parse(body); resolve(response.statusCode === 200 && status.appVersion === expectedVersion); }
         catch { resolve(false); }
       });
     });
     request.setTimeout(1200, () => { request.destroy(); resolve(false); });
     request.on('error', () => resolve(false));
   });
+}
+
+async function createCredentialStore() {
+  const file = join(app.getPath('userData'), 'connections.dat');
+  let values = {};
+  try {
+    if (safeStorage.isEncryptionAvailable()) values = JSON.parse(safeStorage.decryptString(await readFile(file)));
+  } catch { values = {}; }
+  let writes = Promise.resolve();
+  const persist = () => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows güvenli parola saklama kullanılamıyor.');
+    const encrypted = safeStorage.encryptString(JSON.stringify(values));
+    writes = writes.then(async () => {
+      await mkdir(app.getPath('userData'), { recursive: true });
+      await writeFile(file, encrypted);
+    });
+    return writes;
+  };
+  return {
+    async get(key) { return values[key] ?? null; },
+    async set(key, value) { values[key] = value; await persist(); },
+    async delete(key) { delete values[key]; await persist(); }
+  };
 }
 
 function listen(server, port) {
@@ -89,16 +113,18 @@ async function start() {
   await app.whenReady();
   app.setAppUserModelId('app.pocketcontrol.desktop');
   await loadConfiguration();
+  credentialStore = await createCredentialStore();
   const port = Number(process.env.PORT || 4173);
-  if (!await isPocketControlRunning(port)) {
+  if (!await isPocketControlRunning(port, app.getVersion())) {
     const { createPocketControlServer } = await import('../server.js');
-    pocketControlServer = createPocketControlServer();
+    pocketControlServer = createPocketControlServer({ credentialStore });
     try {
+      await pocketControlServer.ready;
       await listen(pocketControlServer, port);
       ownsServer = true;
     } catch (error) {
       dialog.showErrorBox('PocketControl başlatılamadı', error.code === 'EADDRINUSE'
-        ? `${port} portu başka bir uygulama tarafından kullanılıyor. O uygulamayı kapatıp tekrar deneyin.`
+        ? `PocketControl’ün başka bir sürümü ${port} portunda çalışıyor. Eski pencereyi ve sistem tepsisi örneğini kapatıp yeniden deneyin.`
         : error.message);
       app.quit();
       return;
