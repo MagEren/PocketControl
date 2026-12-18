@@ -2,13 +2,6 @@
 
 PocketControl, OBS Studio ve Spotify’ı Windows masaüstü uygulamasından ve aynı yerel ağdaki Android telefondan kontrol eder. 0.8.0 sürümünde PC bağlantılarını tek yerde tutar; telefon PC ile QR kod üzerinden eşleşir.
 
-## İndir
-
-- Windows kurulum dosyası: [`PocketControl-Setup-0.8.0.exe`](https://github.com/MagEren/PocketControl/releases/tag/v0.8.0)
-- Android uygulaması: [`PocketControl-mobile.apk`](https://github.com/MagEren/PocketControl/releases/tag/v0.8.0)
-
-GitHub deposu özeldir. Sürüm dosyalarını indirmek için depo davetlisi olmanız gerekir.
-
 ## Windows’ta başlatma
 
 Kurulum dosyasını çalıştırıp PocketControl’ü açın. Uygulama yerel kontrol sunucusunu başlatır ve masaüstü penceresini açar. Windows Güvenlik Duvarı özel ağ erişimi sorarsa PocketControl’e izin verin.
